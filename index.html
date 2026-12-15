@@ -234,7 +234,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // Talks to the Google Apps Script backend (Code.gs) from GitHub Pages
-const APP_URL = 'https://script.google.com/macros/s/AKfycbyIgNkyeUhL7gSE2GS9oVW4twAn5MSjveh4_-6aOkdqvdQv3YK-lDVQNfAntoq4pj7tqg/exec';
+const APP_URL = 'https://script.google.com/macros/s/AKfycbxT3fYo-6Ill2Clf-isvSANeajS1J5nuQ8rXPcUpzhfSgrnAQFjm_aR6-w1-zBnsUaEVg/exec';
 async function call(fn, ...args) {
   const ctl = new AbortController();
   const tm = setTimeout(() => ctl.abort(), fn === 'putChunk' || fn === 'getChunk' ? 90000 : 30000);
