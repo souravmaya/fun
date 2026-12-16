@@ -219,7 +219,7 @@ const roomText = () => isPub() ? 'Public room' : 'Room: ' + S.code;
 // sessionStorage is erased by the browser when the tab is closed
 // sessionStorage = same-tab refresh. localStorage = "closed the tab, came back within 2 minutes".
 const RESUME = 'duo_resume', RESUME_MS = 2 * 60 * 1000;
-const KEEP_MS = 8 * 60 * 1000;            // the server keeps a silent seat for 9 minutes
+const UNSEEN_MS = 8 * 60 * 1000;          // the server keeps a silent seat for 9 minutes
 const CLOSED = 'duo_closed', REFRESH_MS = 15000;
 const modeOf = s => (s && s.mode) || 'off';   // 'disappear' | 'unseen' | 'off'
 
@@ -234,23 +234,11 @@ function unseenCopy(s) {
   return c;
 }
 
-// Keeps the session (name, room, seat) but erases every message
-function clearedCopy(s) {
-  const c = JSON.parse(JSON.stringify(s));
-  c.chats = {}; c.unread = {}; c.names = {}; c.sel = null;
-  return c;
-}
-
-// What is allowed to survive a close, depending on the mode
-function afterClose(s) {
-  const m = modeOf(s);
-  return m === 'unseen' ? unseenCopy(s) : m === 'disappear' ? clearedCopy(s) : s;
-}
-
 function save() {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(S));
-    localStorage.setItem(RESUME, JSON.stringify({ s: afterClose(S), closedAt: 0 }));  // 0 = tab is still open
+    if (modeOf(S) === 'off') localStorage.setItem(RESUME, JSON.stringify({ s: S, closedAt: 0 }));
+    else localStorage.removeItem(RESUME);
   } catch (e) {}
 }
 function load() {
@@ -260,12 +248,12 @@ function load() {
     sessionStorage.removeItem(CLOSED);
     // The browser restored a tab that was closed a while ago (not a quick refresh)
     if (s && closed && Date.now() - closed > REFRESH_MS && modeOf(s) !== 'off') {
-      s = Date.now() - closed < KEEP_MS ? afterClose(s) : null;
+      s = modeOf(s) === 'unseen' && Date.now() - closed < UNSEEN_MS ? unseenCopy(s) : null;
     }
     if (!s) {
       const r = JSON.parse(localStorage.getItem(RESUME));
-      const win = r && r.s && modeOf(r.s) !== 'off' ? KEEP_MS : RESUME_MS;
-      if (r && r.s && r.closedAt && Date.now() - r.closedAt < win) s = r.s;
+      const win = r && r.s && modeOf(r.s) === 'unseen' ? UNSEEN_MS : RESUME_MS;
+      if (r && r.s && modeOf(r.s) !== 'disappear' && r.closedAt && Date.now() - r.closedAt < win) s = r.s;
       else localStorage.removeItem(RESUME);
     }
     if (!s || !s.chats) return null;
@@ -283,7 +271,9 @@ window.addEventListener('pagehide', () => {
   if (!S) return;
   try {
     sessionStorage.setItem(CLOSED, String(Date.now()));
-    localStorage.setItem(RESUME, JSON.stringify({ s: afterClose(S), closedAt: Date.now() }));
+    const m = modeOf(S);
+    if (m === 'disappear') localStorage.removeItem(RESUME);   // nothing is kept
+    else localStorage.setItem(RESUME, JSON.stringify({ s: m === 'unseen' ? unseenCopy(S) : S, closedAt: Date.now() }));
   } catch (e) {}
 });
 window.addEventListener('pageshow', () => { try { sessionStorage.removeItem(CLOSED); } catch (e) {} });
