@@ -86,8 +86,11 @@ textarea{flex:1;resize:none;max-height:120px;min-width:0}
 .pick{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer}
 .pick:hover{background:var(--panel)}
 .row{display:flex;gap:8px;justify-content:flex-end}
-#join>#mailTog{position:fixed;top:12px;right:12px;width:38px;height:38px;max-width:none;margin:0;padding:0;border-radius:50%;font-size:1.15rem;line-height:1;display:grid;place-items:center;opacity:.45;filter:grayscale(1)}
-#join>#mailTog.on{opacity:1;filter:none;background:var(--sel);border-color:var(--teal);box-shadow:0 0 0 2px var(--teal)}
+#join>.tog{position:fixed;top:12px;width:38px;height:38px;max-width:none;margin:0;padding:0;border-radius:50%;font-size:1.15rem;line-height:1;display:grid;place-items:center;opacity:.45;filter:grayscale(1)}
+#join>.tog.on{opacity:1;filter:none;background:var(--sel);border-color:var(--teal);box-shadow:0 0 0 2px var(--teal)}
+#join>#mailTog{right:12px}
+#join>#disTog{left:12px}
+#join>#unsTog{left:58px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:90%;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:.9rem;z-index:9;text-align:center}
 
 @media (max-width:700px){
@@ -101,7 +104,9 @@ textarea{flex:1;resize:none;max-height:120px;min-width:0}
 </head>
 <body>
 <main id="join" class="screen">
-  <button id="mailTog" aria-pressed="false" aria-label="Email notifications" title="Email notifications (off)">🕊️</button>
+  <button id="mailTog" class="tog" aria-pressed="false" aria-label="Email notifications" title="Email notifications (off)">🕊️</button>
+<button id="disTog" class="tog on" aria-pressed="true" aria-label="Disappearing chat" title="Disappearing chat (on)">💨</button>
+<button id="unsTog" class="tog" aria-pressed="false" aria-label="Keep unseen messages" title="Keep unseen messages (off)">📩</button>
   <h1 id="joinTitle">Hidden Bonding</h1>
   <p id="joinText">Enter your name and a room code. Everyone who uses the same code joins the same room.</p>
   <input id="name" placeholder="Your name" maxlength="20" autocomplete="off">
@@ -195,26 +200,61 @@ function setMail(on) {
   b.setAttribute('aria-pressed', String(on));
   b.title = 'Email notifications (' + (on ? 'on' : 'off') + ')';
 }
+
+
+  // Privacy mode: 'disappear' (default) | 'unseen' | 'off'. Only one can be on.
+let PRIV = 'disappear';
+function setPriv(m) {
+  PRIV = m;
+  [['disTog', 'disappear', 'Disappearing chat'], ['unsTog', 'unseen', 'Keep unseen messages']].forEach(([id, k, label]) => {
+    const b = $(id), on = m === k;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = label + ' (' + (on ? 'on' : 'off') + ')';
+  });
+}
 const isPub = () => !!S && S.code === PUBLIC_CODE;
 const roomText = () => isPub() ? 'Public room' : 'Room: ' + S.code;
 
 // sessionStorage is erased by the browser when the tab is closed
 // sessionStorage = same-tab refresh. localStorage = "closed the tab, came back within 2 minutes".
 const RESUME = 'duo_resume', RESUME_MS = 2 * 60 * 1000;
+const UNSEEN_MS = 8 * 60 * 1000;          // the server keeps a silent seat for 9 minutes
+const CLOSED = 'duo_closed', REFRESH_MS = 15000;
+const modeOf = s => (s && s.mode) || 'off';   // 'disappear' | 'unseen' | 'off'
+
+// Keeps only the messages you have not opened yet
+function unseenCopy(s) {
+  const c = JSON.parse(JSON.stringify(s));
+  Object.keys(c.chats).forEach(k => {
+    const n = c.unread[k] || 0;
+    c.chats[k] = n ? c.chats[k].filter(m => !m.me).slice(-n) : [];
+  });
+  c.sel = null;
+  return c;
+}
 
 function save() {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(S));
-    localStorage.setItem(RESUME, JSON.stringify({ s: S, closedAt: 0 }));  // 0 = tab is still open
+    if (modeOf(S) === 'off') localStorage.setItem(RESUME, JSON.stringify({ s: S, closedAt: 0 }));
+    else localStorage.removeItem(RESUME);
   } catch (e) {}
 }
 function load() {
   try {
     let s = JSON.parse(sessionStorage.getItem(KEY));
+    const closed = Number(sessionStorage.getItem(CLOSED)) || 0;
+    sessionStorage.removeItem(CLOSED);
+    // The browser restored a tab that was closed a while ago (not a quick refresh)
+    if (s && closed && Date.now() - closed > REFRESH_MS && modeOf(s) !== 'off') {
+      s = modeOf(s) === 'unseen' && Date.now() - closed < UNSEEN_MS ? unseenCopy(s) : null;
+    }
     if (!s) {
       const r = JSON.parse(localStorage.getItem(RESUME));
-      if (r && r.s && r.closedAt && Date.now() - r.closedAt < RESUME_MS) s = r.s;
-      else localStorage.removeItem(RESUME);   // too old: forget it
+      const win = r && r.s && modeOf(r.s) === 'unseen' ? UNSEEN_MS : RESUME_MS;
+      if (r && r.s && modeOf(r.s) !== 'disappear' && r.closedAt && Date.now() - r.closedAt < win) s = r.s;
+      else localStorage.removeItem(RESUME);
     }
     if (!s || !s.chats) return null;
     delete s.chats.all; delete s.unread.all;
@@ -227,11 +267,16 @@ function wipe() {
   try { sessionStorage.removeItem(KEY); localStorage.removeItem(RESUME); } catch (e) {}
 }
 
-// When the tab closes, stamp the time. Reopening within 2 minutes resumes the session.
 window.addEventListener('pagehide', () => {
   if (!S) return;
-  try { localStorage.setItem(RESUME, JSON.stringify({ s: S, closedAt: Date.now() })); } catch (e) {}
+  try {
+    sessionStorage.setItem(CLOSED, String(Date.now()));
+    const m = modeOf(S);
+    if (m === 'disappear') localStorage.removeItem(RESUME);   // nothing is kept
+    else localStorage.setItem(RESUME, JSON.stringify({ s: m === 'unseen' ? unseenCopy(S) : S, closedAt: Date.now() }));
+  } catch (e) {}
 });
+window.addEventListener('pageshow', () => { try { sessionStorage.removeItem(CLOSED); } catch (e) {} });
 
 // Talks to the Google Apps Script backend (Code.gs) from GitHub Pages
 const APP_URL = 'https://script.google.com/macros/s/AKfycbxT3fYo-6Ill2Clf-isvSANeajS1J5nuQ8rXPcUpzhfSgrnAQFjm_aR6-w1-zBnsUaEVg/exec';
@@ -667,6 +712,14 @@ function refreshChat() { if (S) renderChat(); }
 /* ---------- controls ---------- */
 $('make').onclick = () => $('code').value = random(10);
 $('mailTog').onclick = () => { setMail(!MAIL); toast(MAIL ? 'Email is on' : 'Email is off'); };
+  $('disTog').onclick = () => {
+  setPriv(PRIV === 'disappear' ? 'off' : 'disappear');
+  toast(PRIV === 'disappear' ? 'Disappearing chat is on: all chat is erased when you close the browser.' : 'Disappearing chat is off');
+};
+$('unsTog').onclick = () => {
+  setPriv(PRIV === 'unseen' ? 'off' : 'unseen');
+  toast(PRIV === 'unseen' ? 'Unseen only is on: history is erased on close, unseen messages are kept.' : 'Unseen only is off');
+};
 $('pub').onclick = () => setMode(!PUBLIC);
 $('enter').onclick = () => {
   const name = $('name').value.trim();
@@ -677,7 +730,7 @@ $('enter').onclick = () => {
   const extra = $('extra').value.trim();
   if (extra && !$('extra').checkValidity()) return $('joinErr').textContent = 'Check the optional email address.';
   if (extra && !MAIL) toast('Email is off, so nothing will be sent. Tap the dove on the top right to turn it on.');
-  join({ name, code, id: random(24), last: 0, chats: {}, unread: {}, names: {}, sel: null, mail: MAIL }, extra);
+  join({ name, code, id: random(24), last: 0, chats: {}, unread: {}, names: {}, sel: null, mail: MAIL, mode: PRIV }, extra);
 };
 $('send').onclick = send;
 $('more').onclick = () => $('extra').hidden = !$('extra').hidden;
@@ -790,7 +843,7 @@ $('exit').onclick = async () => {
   $('chat').hidden = true; $('join').hidden = false;
   $('log').textContent = ''; $('people').textContent = ''; users = []; groups = []; $('send').disabled = true;
   $('copy').textContent = 'Copy code'; document.title = 'Hidden Bonding';
-  setMode(false); setMail(false); $('copy').hidden = false;
+  setMode(false); setMail(false); setPriv('disappear'); $('copy').hidden = false;
 };
 // Catch up at once when you come back to the tab or the connection returns
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S) poll(true); });
@@ -798,7 +851,7 @@ window.addEventListener('focus', () => { if (S) poll(true); });
 window.addEventListener('online', () => { if (S) poll(true); });
 
 const old = load();
-if (old) { setMail(!!old.mail); join(old); }
+if (old) { setMail(!!old.mail); setPriv(modeOf(old)); join(old); }
 else if (location.hash === '#public') setMode(true);
 </script>
   <script src="games.js"></script>
