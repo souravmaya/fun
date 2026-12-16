@@ -21,6 +21,7 @@ button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--gold);outline-offset:1px}
 
 /* Join screen */
+  .sys{align-self:center;max-width:90%;font-size:.8rem;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 10px;text-align:center}
 .screen{height:100%;max-width:760px;margin:auto;background:var(--panel);display:flex;flex-direction:column}
 #join{justify-content:center;padding:24px;gap:12px;overflow:auto}
 #join>*{width:100%;max-width:380px;margin-inline:auto}
@@ -203,7 +204,7 @@ function setMail(on) {
 
 
   // Privacy mode: 'disappear' (default) | 'unseen' | 'off'. Only one can be on.
-let PRIV = 'disappear';
+let PRIV = 'unseen';
 function setPriv(m) {
   PRIV = m;
   [['disTog', 'disappear', 'Disappearing chat'], ['unsTog', 'unseen', 'Keep unseen messages']].forEach(([id, k, label]) => {
@@ -286,22 +287,9 @@ const roomText = () => isPub() ? 'Public room' : 'Room: ' + S.code;
 
 
   const RESUME = 'duo_resume', RESUME_MS = 2 * 60 * 1000;
-const KEEP_MS = 8 * 60 * 1000;            // the server keeps a silent seat for 9 minutes
 const CLOSED = 'duo_closed', REFRESH_MS = 15000;
 const modeOf = s => (s && s.mode) || 'off';   // 'disappear' | 'unseen' | 'off'
 
-// Keeps only the messages you have not opened yet
-function unseenCopy(s) {
-  const c = JSON.parse(JSON.stringify(s));
-  Object.keys(c.chats).forEach(k => {
-    const n = c.unread[k] || 0;
-    c.chats[k] = n ? c.chats[k].filter(m => !m.me).slice(-n) : [];
-  });
-  c.sel = null;
-  return c;
-}
-
-// Keeps the session (name, room, seat) but erases every message
 // Keeps the session (name, room, seat) but erases every message
 function clearedCopy(s) {
   const c = JSON.parse(JSON.stringify(s));
@@ -310,16 +298,18 @@ function clearedCopy(s) {
   return c;
 }
 
-// What is allowed to survive a close, depending on the mode
+// What survives a close: Off = everything, Disappear = the session only, Unseen = nothing (log in again)
 function afterClose(s) {
   const m = modeOf(s);
-  return m === 'unseen' ? unseenCopy(s) : m === 'disappear' ? clearedCopy(s) : s;
+  return m === 'unseen' ? null : m === 'disappear' ? clearedCopy(s) : s;
 }
 
 function save() {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(S));
-    localStorage.setItem(RESUME, JSON.stringify({ s: afterClose(S), closedAt: 0 }));  // 0 = tab is still open
+    const a = afterClose(S);
+    if (a) localStorage.setItem(RESUME, JSON.stringify({ s: a, closedAt: 0 }));  // 0 = tab is still open
+    else localStorage.removeItem(RESUME);
   } catch (e) {}
 }
 function load() {
@@ -328,15 +318,10 @@ function load() {
     const closed = Number(sessionStorage.getItem(CLOSED)) || 0;
     sessionStorage.removeItem(CLOSED);
     // The browser restored a tab that was closed a while ago (not a quick refresh)
-    if (s && closed && Date.now() - closed > REFRESH_MS && modeOf(s) !== 'off') {
-      if (modeOf(s) === 'disappear') s = clearedCopy(s);                       // no time limit
-      else s = Date.now() - closed < KEEP_MS ? unseenCopy(s) : null;
-    }
+    if (s && closed && Date.now() - closed > REFRESH_MS && modeOf(s) !== 'off') s = afterClose(s);
     if (!s) {
       const r = JSON.parse(localStorage.getItem(RESUME));
-      const m = r && r.s ? modeOf(r.s) : 'off';
-      const win = m === 'unseen' ? KEEP_MS : RESUME_MS;
-      if (r && r.s && (m === 'disappear' || (r.closedAt && Date.now() - r.closedAt < win))) s = r.s;
+      if (r && r.s && (modeOf(r.s) === 'disappear' || (r.closedAt && Date.now() - r.closedAt < RESUME_MS))) s = r.s;
       else localStorage.removeItem(RESUME);
     }
     if (!s || !s.chats) return null;
@@ -354,7 +339,9 @@ window.addEventListener('pagehide', () => {
   if (!S) return;
   try {
     sessionStorage.setItem(CLOSED, String(Date.now()));
-    localStorage.setItem(RESUME, JSON.stringify({ s: afterClose(S), closedAt: Date.now() }));
+    const a = afterClose(S);
+    if (a) localStorage.setItem(RESUME, JSON.stringify({ s: a, closedAt: Date.now() }));
+    else localStorage.removeItem(RESUME);
   } catch (e) {}
 });
 window.addEventListener('pageshow', () => { try { sessionStorage.removeItem(CLOSED); } catch (e) {} });
@@ -425,6 +412,7 @@ function avatar(el, name, group) {
 // The optional email always stays behind "More options".
 function setMode(p) {
   PUBLIC = p;
+  setPriv(p ? 'disappear' : 'unseen');
   const j = $('join');
   j.classList.remove('flip'); void j.offsetWidth; j.classList.add('flip');
   $('code').hidden = $('make').hidden = p;
@@ -439,11 +427,11 @@ function setMode(p) {
   $('joinErr').textContent = '';
 }
 
-async function join(state, extra) {
+async function join(state, extra, fresh) {
   $('enter').disabled = true;
   $('joinErr').textContent = 'Joining…';
   try {
-    const res = await call('join', state.code, state.id, state.name, DEVICE, extra, MAIL);
+    const res = await call('join', state.code, state.id, state.name, DEVICE, extra, MAIL, !!fresh);
     S = state; save();
     if (res && res.note) toast(res.note);
     users = []; groups = []; opened = false; listSig = '';
@@ -610,7 +598,9 @@ function renderChat() {
     log.append(p);
   }
   list.forEach(m => {
-    const d = document.createElement('div'), s = document.createElement('span');
+  if (m.sys) { const x = document.createElement('div'); x.className = 'sys'; x.textContent = m.text; log.append(x); return; }
+  const d = document.createElement('div'), s = document.createElement('span');
+    
     d.className = 'msg' + (m.me ? ' me' : '');
     if (group) {
       const who = document.createElement('b');
@@ -638,23 +628,40 @@ function renderChat() {
 
 function renderAll() { renderList(); renderHead(); renderChat(); }
 
+
+
+  
 /* ---------- syncing ---------- */
 let gen = 0, fails = 0, lastKick = 0;
 // kick = true asks for an answer at once; otherwise the server may hold the request a few seconds until news arrives
+
+// Unseen mode: tell the server we only received up to the message before the first unopened one
+function ackFor() {
+  if (modeOf(S) !== 'unseen') return S.last;
+  let low = S.last;
+  Object.keys(S.chats).forEach(k => {
+    const n = S.unread[k] || 0;
+    if (!n) return;
+    S.chats[k].filter(m => !m.me && !m.sys).slice(-n).forEach(m => { if (m.n && m.n - 1 < low) low = m.n - 1; });
+  });
+  return low;
+}
+
+  
 async function poll(kick) {
   clearTimeout(timer);
   const me = S;
   if (!me) return;
   const g = ++gen;
   try {
-    const r = await call('sync', me.code, me.id, me.last, Date.now() - typedAt < 2500, targetId() || '', kick === true ? 0 : 1);
+    const r = await call('sync', me.code, me.id, ackFor(), Date.now() - typedAt < 2500, targetId() || '', kick === true ? 0 : 1, me.last);
     if (S !== me || g !== gen) return;
     fails = 0;
     if (r.replaced) {
       S = null; users = []; groups = []; wipe(); document.title = 'Hidden Bonding';
       $('chat').hidden = true; $('join').hidden = false; $('send').disabled = true;
       $('copy').hidden = false;
-      $('joinErr').textContent = 'You joined this chat again from another tab or device.';
+      $('joinErr').textContent = 'You were logged off because this name logged in on another device.';
     }
     else if (r.gone) { await call('join', me.code, me.id, me.name, DEVICE); }
     else {
@@ -662,6 +669,15 @@ async function poll(kick) {
       users = r.users; groups = r.groups;
       users.forEach(u => { S.names[keyName(u.name)] = u.name; });
       groups.forEach(g => { S.names['g:' + g.id] = g.name; });
+      S.swaps = S.swaps || {};
+users.forEach(u => {
+  const k = keyName(u.name), prev = S.swaps[k], cur = u.swaps || 0;
+  if (prev !== undefined && cur > prev) {
+    (S.chats[k] = S.chats[k] || []).push({ sys: true, text: u.name + ' is now using a new device.', t: Date.now() });
+    dirty = true; if (k === S.sel) chatChanged = true;
+  }
+  S.swaps[k] = cur;
+});
       // r.msgs.filter(m => m.n > S.last).forEach(m => {
 
       if (S.skip) {   // first sync after reopening in Disappear mode: discard what piled up
@@ -824,7 +840,7 @@ $('enter').onclick = () => {
   const extra = $('extra').value.trim();
   if (extra && !$('extra').checkValidity()) return $('joinErr').textContent = 'Check the optional email address.';
   if (extra && !MAIL) toast('Email is off, so nothing will be sent. Tap the dove on the top right to turn it on.');
-  join({ name, code, id: random(24), last: 0, chats: {}, unread: {}, names: {}, sel: null, mail: MAIL, mode: PRIV }, extra);
+  join({ name, code, id: random(24), last: 0, chats: {}, unread: {}, names: {}, sel: null, mail: MAIL, mode: PRIV }, extra, true);
 };
 $('send').onclick = send;
 $('more').onclick = () => $('extra').hidden = !$('extra').hidden;
@@ -937,7 +953,7 @@ $('exit').onclick = async () => {
   $('chat').hidden = true; $('join').hidden = false;
   $('log').textContent = ''; $('people').textContent = ''; users = []; groups = []; $('send').disabled = true;
   $('copy').textContent = 'Copy code'; document.title = 'Hidden Bonding';
-  setMode(false); setMail(false); setPriv('disappear'); $('copy').hidden = false;
+  setMode(false); setMail(false); $('copy').hidden = false;
 };
 // Catch up at once when you come back to the tab or the connection returns
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S) poll(true); });
@@ -947,6 +963,7 @@ window.addEventListener('online', () => { if (S) poll(true); });
 const old = load();
 if (old) { setMail(!!old.mail); setPriv(modeOf(old)); join(old); }
 else if (location.hash === '#public') setMode(true);
+else setPriv('unseen');
 </script>
   <script src="games.js"></script>
 </body>
