@@ -603,7 +603,9 @@ const typed = () => text.dispatchEvent(new Event('input'));
 
 /* ---------- themes ---------- */
 const THEMES = [['#6d4aff','#d6408f','#a995ff','#ff8cc6'], ['#17695f','#2d7dd2','#4cc2ad','#7ab8ff'],
-  ['#c2410c','#be185d','#ffa066','#ff85ad'], ['#1d4ed8','#7c3aed','#8ab4ff','#c4a1ff'], ['#3f6212','#0f766e','#a9d65c','#5ed6c4']];
+  ['#c2410c','#be185d','#ffa066','#ff85ad'], ['#1d4ed8','#7c3aed','#8ab4ff','#c4a1ff'], ['#3f6212','#0f766e','#a9d65c','#5ed6c4'],
+  ['#be123c','#f97316','#ff8da1','#ffb270'], ['#9d174d','#7e22ce','#f9a8d4','#d8b4fe'], ['#0e7490','#4f46e5','#67e8f9','#a5b4fc'],
+  ['#854d0e','#b91c1c','#fcd34d','#fca5a5'], ['#334155','#0f172a','#cbd5e1','#94a3b8']];
 const theme = i => ['--a1','--a2','--d1','--d2'].forEach((v, n) => document.documentElement.style.setProperty(v, (THEMES[i] || THEMES[0])[n]));
 theme(+store('hb_theme') || 0);
 let panel = null;
@@ -612,7 +614,9 @@ themeBtn.onclick = e => {
   e.stopPropagation();
   if (panel) { panel.remove(); panel = null; return; }
   panel = el('div'); panel.id = 'th';
-  THEMES.forEach((t, i) => { const b = el('button'); b.style.background = `linear-gradient(135deg,${t[0]},${t[1]})`; b.setAttribute('aria-label', 'Theme ' + (i + 1)); b.onclick = () => { theme(i); store('hb_theme', i); }; panel.append(b); });
+  THEMES.forEach((t, i) => { const b = el('button'); b.style.background = `linear-gradient(135deg,${t[0]},${t[1]})`; b.setAttribute('aria-label', 'Theme ' + (i + 1)); b.onclick = () => { theme(i); store(S && S.sel ? 'hb_col:' + S.sel : 'hb_theme', i); }; panel.append(b); });
+  panel.prepend(el('small', '', 'Colour'));
+  wallChoices(panel);
   document.body.append(panel);
 };
 document.querySelector('.side-act').append(themeBtn);
@@ -730,7 +734,7 @@ new MutationObserver(() => {
   msgs.forEach((node, i) => {
     const m = list[i];
     if (!m) return;
-    if (String(m.text).startsWith('💥|')) {   // pop message: never stays as a bubble
+    if (/^(💥|🎨)\|/.test(String(m.text))) {   // pop and theme messages never stay as bubbles
       node.style.display = 'none';
       if (visible) popped.push([node, m]);
       return;
@@ -750,12 +754,15 @@ new MutationObserver(() => {
     magic(node, start ? (Date.now() - start) / 1000 : null);
   });
   if (popped.length) {
+    let redraw = false;
     popped.forEach(([node, m]) => {
       node.remove();
+      if (String(m.text).startsWith('🎨|')) { themeChip(key, m); redraw = true; return; }
       S.chats[key] = S.chats[key].filter(x => x !== m);
       showPop(String(m.text).slice(3), m.me ? '' : m.name);
     });
     save(); renderList();
+    if (redraw) renderChat();
   }
   if (!list.length && !text.disabled && !log.querySelector('.ice')) {
     const box = el('div', 'ice');
@@ -763,7 +770,7 @@ new MutationObserver(() => {
     log.append(box);
   }
   filter();
-  if (sbar.hidden) log.scrollTop = log.scrollHeight;
+  settle();
 }).observe(log, { childList: true });
 
 /* ---------- neon pen + neon text ---------- */
@@ -871,7 +878,7 @@ const pen = el('button', 'tool', '✍️'); pen.title = 'Neon pen and text'; pen
 
 // Friendly label in the people list instead of the drawing code
 const oldPlain = plain;
-plain = m => m.text.startsWith('💥|') ? '💥 Surprise message' : /^✍\d\|/.test(m.text) ? '✍️ Neon drawing' : /^✨\d\|/.test(m.text) ? '✨ ' + m.text.slice(3) : oldPlain(m);
+plain = m => m.text.startsWith('🎨|') ? '🎨 Chat theme changed' : m.text.startsWith('💥|') ? '💥 Surprise message' : /^✍\d\|/.test(m.text) ? '✍️ Neon drawing' : /^✨\d\|/.test(m.text) ? '✨ ' + m.text.slice(3) : oldPlain(m);
 
 /* ---------- pop messages ---------- */
 css.textContent += `
@@ -1028,6 +1035,252 @@ log.addEventListener('click', e => {
   document.body.append(viewer);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeView(); });
+
+/* ---------- stay where you are reading + new message counter ---------- */
+css.textContent += `
+#jumpbox{position:relative;height:0;z-index:4}
+#jump{position:absolute;right:12px;bottom:10px;height:40px;min-width:40px;padding:0 10px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#jump b{margin-left:6px;background:var(--teal);color:var(--on);border-radius:10px;padding:1px 7px;font-size:.8rem}
+#th{top:64px;right:12px;bottom:auto;align-items:center}#th small{width:100%;color:var(--soft)}#th{max-height:70dvh;overflow:auto}
+#th #reset,#th #share{width:100%;height:auto;padding:9px;border-radius:12px;font-size:.85rem}`;
+var stick = true, keepTop = 0, shownKey = null, lastOne = null;
+const readSet = new WeakSet();
+const jumpBox = el('div'), jump = el('button'); jumpBox.id = 'jumpbox'; jump.id = 'jump'; jump.hidden = true;
+jump.setAttribute('aria-label', 'Go to latest message'); jumpBox.append(jump); log.after(jumpBox);
+const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+const chatList = () => (S && S.sel && S.chats[S.sel]) || [];
+function counter() {
+  if (stick) chatList().forEach(m => readSet.add(m));
+  const n = chatList().filter(m => !m.me && !m.sys && !readSet.has(m)).length;
+  jump.hidden = stick || !S || !S.sel;
+  jump.textContent = '↓';
+  if (n) jump.append(el('b', '', n > 99 ? '99+' : String(n)));
+}
+function settle() {
+  if (sbar.hidden) log.scrollTop = stick ? log.scrollHeight : keepTop;
+  counter();
+}
+const oldRender = renderChat;
+renderChat = () => {
+  const key = S && S.sel, list = chatList(), last = list[list.length - 1];
+  stick = key !== shownKey || nearBottom() || !!(last && last.me && last !== lastOne);   // your own message jumps down
+  keepTop = log.scrollTop; shownKey = key; lastOne = last;
+  oldRender();
+  if (!stick) log.scrollTop = keepTop;
+};
+log.addEventListener('scroll', () => { stick = nearBottom(); keepTop = log.scrollTop; counter(); });
+log.addEventListener('load', () => { if (stick) log.scrollTop = log.scrollHeight; }, true);   // photos finishing
+jump.onclick = () => { stick = true; log.scrollTop = log.scrollHeight; counter(); };
+
+/* ---------- chat wallpaper (only on your own device) ---------- */
+const tintBg = (a, b) => `linear-gradient(160deg,${a}55,${b}55)`;
+const WALLS = ['', tintBg('#ff9a62', '#d6408f'), tintBg('#22c1ff', '#3b5bff'), tintBg('#4dd68a', '#0f766e'), tintBg('#3a1c71', '#0b1026'),
+  'radial-gradient(#ffd34d66 2px,transparent 3px),radial-gradient(#8a6dff55 2px,transparent 3px)',
+  tintBg('#f9d423', '#ff4e50'), tintBg('#fbc2eb', '#a18cd1'), tintBg('#00c9a7', '#845ec2'),
+  'repeating-linear-gradient(45deg,#ff6fa522 0 14px,transparent 14px 28px)',
+  'repeating-linear-gradient(0deg,#4f8cff30 0 1px,transparent 1px 26px),repeating-linear-gradient(90deg,#4f8cff30 0 1px,transparent 1px 26px)',
+  'radial-gradient(circle at 20% 20%,#ff3df255,transparent 45%),radial-gradient(circle at 80% 75%,#22e4ff55,transparent 45%)'];
+const wallKey = () => 'hb_wall:' + (S && S.sel);
+var wallNow = null, wallUrl = '';
+function showWall() {
+  let v = store(wallKey()) || '';
+  if (!WALLS.includes(v) && !v.startsWith('data:image/')) v = '';   // anything broken becomes the default
+  const colour = +((S && S.sel && store('hb_col:' + S.sel)) || store('hb_theme') || 0) || 0;
+  const now = colour + '|' + v;
+  if (now === wallNow) return;
+  wallNow = now;
+  if (wallUrl) { URL.revokeObjectURL(wallUrl); wallUrl = ''; }
+  if (v.startsWith('data:')) {
+    try { wallUrl = URL.createObjectURL(new Blob([Uint8Array.from(atob(v.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' })); }
+    catch (e) { v = ''; }
+  }
+  log.style.backgroundImage = wallUrl ? `url("${wallUrl}")` : v;
+  log.style.backgroundSize = wallUrl ? 'cover' : v === WALLS[5] ? '46px 46px,31px 31px' : '';
+  log.style.backgroundPosition = wallUrl ? 'center' : '';
+  theme(colour);
+}
+const setWall = v => { store(wallKey(), v); if ((store(wallKey()) || '') !== v) q('err').textContent = 'That photo is too large to save.'; showWall(); };
+const photoPick = el('input'); photoPick.type = 'file'; photoPick.accept = 'image/*'; photoPick.hidden = true; document.body.append(photoPick);
+// any photo becomes a light wallpaper (about 150 KB or less)
+function makeWall(blob) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(blob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let side = 900, out;
+      do {
+        const k = Math.min(1, side / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        out = cv.toDataURL('image/jpeg', .65); side -= 150;
+      } while (out.length > 200000 && side >= 300);
+      ok(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('bad photo')); };
+    img.src = url;
+  });
+}
+photoPick.onchange = async () => {
+  const f = photoPick.files[0]; photoPick.value = '';
+  if (!f) return;
+  try { setWall(await makeWall(f)); }
+  catch (e) { q('err').textContent = 'That photo could not be opened. Try a JPG or PNG.'; }
+};
+function wallChoices(box) {
+  if (!S || !S.sel) return;
+  box.append(el('small', '', 'Wallpaper for this chat'));
+  WALLS.forEach((w, i) => {
+    const b = el('button'); b.style.background = w || 'var(--panel)'; b.style.backgroundSize = i === 5 ? '17px 17px,11px 11px' : '';
+    b.setAttribute('aria-label', i ? 'Wallpaper ' + i : 'Default wallpaper'); b.onclick = () => setWall(w); box.append(b);
+  });
+  const own = el('button', '', '🖼️'); own.title = 'Use your own photo'; own.setAttribute('aria-label', own.title); own.onclick = () => photoPick.click(); box.append(own);
+  const share = el('button', 'main', isGroupKey(S.sel) ? '👥 Set this theme for the group' : '👥 Set this theme for both');
+  share.id = 'share'; share.disabled = text.disabled;
+  share.onclick = () => { shareTheme(); box.remove(); panel = null; };
+  const reset = el('button', '', '↺ Default theme'); reset.id = 'reset';
+  reset.onclick = () => { store('hb_col:' + S.sel, 0); setWall(''); };
+  box.append(reset, share);
+}
+themeBtn.textContent = '🎨'; themeBtn.title = 'Chat theme'; themeBtn.setAttribute('aria-label', 'Chat theme');
+themeBtn.style.marginTop = ''; q('voice').before(themeBtn);
+new MutationObserver(showWall).observe(q('hTitle'), { childList: true });
+showWall();
+(async () => {
+  let keys = [];
+  try { keys = Object.keys(localStorage).filter(k => k.startsWith('hb_wall:')); } catch (e) {}
+  for (const k of keys) {
+    const v = store(k) || '';
+    if (v.startsWith('data:') && v.length > 200000) {
+      try { store(k, await makeWall(await (await fetch(v)).blob())); } catch (e) { store(k, ''); }
+    }
+  }
+})();
+
+/* ---------- shared theme: history note + own photo ---------- */
+// turns the theme message into a permanent chip, and applies it on the receiving side
+function themeChip(key, m) {
+  const [, colour, wall] = String(m.text).split('|'), file = m.file;
+  m.sys = true; delete m.file;
+  m.text = '🎨 ' + (m.me ? 'You' : m.name) + ' changed the chat theme';
+  if (m.me) return;
+  if (THEMES[+colour]) store('hb_col:' + key, +colour);
+  if (wall === 'photo' && file) receivePhoto(key, file);
+  else if (WALLS[+wall] !== undefined) store('hb_wall:' + key, WALLS[+wall]);
+  showWall();
+}
+
+async function receivePhoto(key, f) {
+  try {
+    await loadFile(f);
+    while (loading[f.fid]) await new Promise(r => setTimeout(r, 300));
+    if (!fileCache[f.fid]) throw new Error('not loaded');
+    const blob = await (await fetch(fileCache[f.fid].url)).blob();
+    const url = await makeWall(blob);
+    store('hb_wall:' + key, url);
+    if (store('hb_wall:' + key) !== url) throw new Error('storage full');
+    showWall();
+  } catch (e) { if (S) q('err').textContent = 'The wallpaper photo could not be loaded. Ask them to share it again.'; }
+}
+
+async function shareTheme() {
+  const key = S.sel, to = targetId(), v = store(wallKey()) || '';
+  const colour = +(store('hb_col:' + key) || store('hb_theme') || 0);
+  if (!to) return;
+  if (!v.startsWith('data:')) return sendMagic('🎨|' + colour + '|' + WALLS.indexOf(v));
+  if (sharingWall) return;
+  sharingWall = true;
+  try {
+    prog('Sharing wallpaper…');
+    const blob = await (await fetch(v)).blob(), b64 = await toBase64(blob);
+    const fid = random(20), parts = Math.ceil(b64.length / CHUNK);
+    await pool(parts, i => call('putChunk', S.code, S.id, fid, i, b64.slice(i * CHUNK, (i + 1) * CHUNK)));
+    fileCache[fid] = { url: URL.createObjectURL(blob) };
+    await sendTo(key, to, '🎨|' + colour + '|photo', { fid, name: 'wallpaper.jpg', type: blob.type || 'image/jpeg', size: blob.size, parts });
+    listSig = ''; renderList(); if (S.sel === key) renderChat();
+  } catch (e) { q('err').textContent = 'Theme not shared. ' + clean(e); }
+  prog(''); sharingWall = false;
+}
+let sharingWall = false;
+
+/* ---------- instant delivery: direct link for one-to-one chats, server stays the backup ---------- */
+const INSTANT = true;   // set to false to use only the server
+let peer = null, peerFor = '';
+const links = {};
+const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, no) => {
+  const sc = el('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
+  sc.onload = ok; sc.onerror = () => { sc.remove(); no(); }; document.head.append(sc);
+});
+const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|@@G)/.test(t);
+function listen(c) {
+  const id = c.peer.slice(4);
+  c.on('open', () => { links[id] = { c, at: Date.now() }; });
+  c.on('data', d => receiveLive(id, d));
+  c.on('close', () => { if (links[id] && links[id].c === c) delete links[id]; });
+  c.on('error', () => {});
+}
+async function keepLinked() {
+  if (!INSTANT) return;
+  if (!S || isPub()) { if (peer) { peer.destroy(); peer = null; peerFor = ''; } return; }
+  try { await loadPeer(); } catch (e) { return; }
+  if (!S) return;
+  if (!peer || peer.destroyed || peerFor !== S.id) {
+    if (peer) peer.destroy();
+    Object.keys(links).forEach(k => delete links[k]);
+    peerFor = S.id; peer = new Peer('hbc-' + S.id);
+    peer.on('connection', listen); peer.on('error', () => {});
+    peer.on('open', keepLinked);
+    return;
+  }
+  if (peer.disconnected) return peer.reconnect();
+  const u = S.sel && !isGroupKey(S.sel) && userOf(S.sel), old = u && links[u.id];
+  if (!u || !u.online || !peer.open || (old && (old.c.open || Date.now() - old.at < 10000))) return;
+  const c = peer.connect('hbc-' + u.id, { reliable: true });
+  links[u.id] = { c, at: Date.now() }; listen(c);
+}
+setInterval(keepLinked, 3000);
+
+const fresh = new WeakMap();   // when a server message was first seen here
+const reals = key => (S.chats[key] || []).filter(m => !m.me && !m.sys && !m.live);
+function receiveLive(id, d) {
+  const u = S && !isPub() && users.find(x => x.id === id);
+  if (!u || !plainText(d)) return;
+  const key = keyName(u.name), known = reals(key), last = known[known.length - 1];
+  if (!isVisible(key)) return;   // closed chats are handled by the server, which keeps unread counts right
+  if (last && last.text === d && Date.now() - (fresh.get(last) || 0) < 5000) return;   // server was faster
+  (S.chats[key] = S.chats[key] || []).push({ live: true, pending: true, text: d, t: Date.now(), name: u.name, known: new Set(known) });
+  S.names[key] = u.name;
+  renderChat();
+  renderList();
+}
+// swaps the instant copy for the real message when the server delivers it
+function tidyLive() {
+  const key = S && S.sel;
+  if (!key || !S.chats[key]) return;
+  reals(key).forEach(m => { if (!fresh.has(m)) fresh.set(m, Date.now()); });
+  const used = new Set();
+  S.chats[key] = S.chats[key].filter(m => {
+    if (!m.live) return true;
+    const real = m.known && reals(key).find(r => !used.has(r) && !m.known.has(r) && r.text === m.text);
+    if (!real) return !!m.known && Date.now() - m.t < 60000;
+    used.add(real);
+    if (played.has(m)) played.set(real, played.get(m));   // don't replay the animation
+    return false;
+  });
+}
+const renderNow = renderChat;
+renderChat = () => { tidyLive(); renderNow(); };
+
+const serverCall = call;
+call = (fn, ...args) => {
+  if (fn === 'send' && !args[4] && plainText(args[3])) {
+    const u = users.find(x => x.id === args[2]), link = u && links[u.id];
+    if (link && link.c.open) { try { link.c.send(args[3]); } catch (e) {} }
+  }
+  return serverCall(fn, ...args);
+};
+
+// keep the phone keyboard open while sending
+[q('send'), spark].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
 // A reply or search belongs to one chat only
 let openKey = null;
