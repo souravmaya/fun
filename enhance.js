@@ -891,6 +891,22 @@ css.textContent += `
 #pop{position:fixed;inset:0;z-index:26;display:grid;place-content:center;justify-items:center;gap:8px;padding:20px;text-align:center;pointer-events:none;background:rgba(8,4,20,.6);color:#fff}
 #pop b{font:400 clamp(2.6rem,13vw,6rem)/1.3 Pacifico,cursive;overflow-wrap:anywhere;max-width:92vw;text-shadow:0 0 8px #ff3df2,0 0 24px #ff3df2,0 0 48px #22e4ff;animation:popin 3.5s ease forwards}
 @keyframes popin{0%{transform:scale(.1) rotate(-15deg);opacity:0}15%{transform:scale(1.2) rotate(4deg);opacity:1}25%,75%{transform:scale(1);opacity:1}100%{transform:scale(2.4);opacity:0;filter:blur(12px)}}`;
+css.textContent += `
+#pop b{font-size:var(--size);max-width:88vw;max-height:80dvh;line-height:1.5;padding:0 .2em;overflow-wrap:break-word;animation:popshow .6s ease-out both}
+#pop .magic{animation:popshow .6s ease-out both}
+#pop.out>*{animation:popburst .7s ease-in forwards}#pop.out>span{opacity:0}
+@keyframes popshow{0%{transform:scale(.2) rotate(-10deg);opacity:0}70%{transform:scale(1.06);opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes popburst{30%{transform:scale(.92);opacity:1}100%{transform:scale(1.8);opacity:0;filter:blur(14px)}}`;
+function explode() {
+  for (let i = 0; i < 36; i++) {
+    const p = el('i'), a = i / 36 * Math.PI * 2, d = 25 + Math.random() * 30;
+    p.style.cssText = `position:fixed;left:50%;top:50%;width:10px;height:10px;border-radius:50%;pointer-events:none;z-index:27;background:${NEON[i % 5]};box-shadow:0 0 12px ${NEON[i % 5]}`;
+    document.body.append(p);
+    if (!p.animate) { p.remove(); continue; }
+    p.animate([{ transform: 'translate(0,0) scale(1.4)', opacity: 1 }, { transform: `translate(${Math.cos(a) * d}vmax,${Math.sin(a) * d}vmax) scale(.2)`, opacity: 0 }],
+      { duration: 900, easing: 'cubic-bezier(.1,.7,.3,1)', fill: 'forwards' }).onfinish = () => p.remove();
+  }
+}
 const popQueue = [];
 let popping = false;
 function showPop(words, from) {
@@ -904,8 +920,17 @@ function showPop(words, from) {
   const by = el('span', '', f ? 'from ' + f : ''); by.style.textShadow = '0 0 6px #000';
   layer.append(by);
   document.body.append(layer);
-  burst('✨');
-  setTimeout(() => { layer.remove(); popping = false; showPop(); }, /^✍/.test(w) ? 4500 : 3500);
+  // wait until it has fully appeared (or been written), hold it, then burst
+  const isArt = /^✍\d\|/.test(w);
+  const hold = isArt
+    ? w.slice(3).split('.').reduce((t, st) => t + Math.min(1.5, .15 + st.length / 120), 0) * 1000 + 2500
+    : 3000 + w.length * 60;
+  layer.style.setProperty('--size', w.length <= 8 ? '18vmin' : w.length <= 25 ? '12vmin' : '8vmin');
+  setTimeout(() => {
+    layer.classList.add('out');
+    setTimeout(explode, 200);
+    setTimeout(() => { layer.remove(); popping = false; showPop(); }, 700);
+  }, hold);
 }
 
 // A reply or search belongs to one chat only
