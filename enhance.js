@@ -629,12 +629,6 @@ const addQuote = () => {
   text.value = (reply + '\n' + text.value.trim()).slice(0, 800);
   clearReply();
 };
-// capture phase: runs before your own send handlers
-document.addEventListener('click', e => { if (e.target.id === 'send') addQuote(); }, true);
-document.addEventListener('keydown', e => {
-  if (e.target === text && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) addQuote();
-}, true);
-
 function quoteOf(m) {
   const c = m.cloneNode(true);
   const who = m.classList.contains('me') ? S.name : (c.querySelector(':scope>b') || q('hTitle')).textContent;
@@ -787,7 +781,6 @@ css.textContent += `
 #pad canvas{width:min(360px,100%,55dvh);aspect-ratio:1;border:1px solid #6d4aff;border-radius:18px;touch-action:none}
 #pad input{width:min(360px,100%);background:#1b1233;color:#fff}
 #pad div{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#pad .dot{width:34px;height:34px;border-radius:50%;padding:0}#pad .dot.on{outline:3px solid #fff}
-@media (max-width:700px){#smile{display:none}}
 .msg.art,.msg.art.me{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink)}
 .magic{background:transparent}
 #pad{background:rgba(8,4,20,.35)}#pad canvas{background:transparent;border:2px dashed #a995ff}
@@ -833,8 +826,8 @@ function sendMagic(message) {
 
 function openPad() {
   if (text.disabled) return;
-  const key = S.sel, pad = el('div'), cv = el('canvas'), input = el('input'), dots = el('div'), acts = el('div');
-  pad.id = 'pad'; cv.width = cv.height = 600; input.placeholder = 'Or type neon text here'; input.maxLength = 80;
+  const key = S.sel, pad = el('div'), cv = el('canvas'), dots = el('div'), acts = el('div');
+  pad.id = 'pad'; cv.width = cv.height = 600; 
   const x = cv.getContext('2d');
   let color = 0, strokes = [], cur = null;
   const draw = () => {
@@ -863,22 +856,16 @@ function openPad() {
     }
   };
   btn('Send', () => {
-    if (S && S.sel === key) {
-      const words = input.value.trim();
-      if (words) sendMagic('✨' + color + '|' + words);
-      else if (strokes.length) {
-        sendMagic('✍' + color + '|' + pack());
-      } else return;
-    }
+    if (!strokes.length) return;
+    if (S && S.sel === key) sendMagic('✍' + color + '|' + pack());
     pad.remove();
   }, 'main');
   btn('💥 Pop', () => {
-    const words = input.value.trim();
-    if (!words && !strokes.length) { input.placeholder = 'Draw or type something first'; input.focus(); return; }
-    if (S && S.sel === key) sendMagic('💥|' + (words || '✍' + color + '|' + pack()));
+    if (!strokes.length) return;
+    if (S && S.sel === key) sendMagic('💥|✍' + color + '|' + pack());
     pad.remove();
   }, 'main');
-  pad.append(cv, input, dots, acts); document.body.append(pad);
+  pad.append(cv, dots, acts); document.body.append(pad);
 }
 const pen = el('button', 'tool', '✍️'); pen.title = 'Neon pen and text'; pen.setAttribute('aria-label', pen.title); pen.onclick = openPad; mic.after(pen);
 
@@ -932,6 +919,115 @@ function showPop(words, from) {
     setTimeout(() => { layer.remove(); popping = false; showPop(); }, 700);
   }, hold);
 }
+
+/* ---------- one tidy composer ---------- */
+css.textContent += `
+#tray,#sty{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-top:1px solid var(--line);background:var(--card)}
+#tray button{flex:1;min-width:70px;font-size:.85rem}#sty button{padding:6px 12px;border-radius:999px;font-size:.85rem}
+#sty button.on{outline:3px solid var(--teal)}#sty .dot{width:30px;height:30px;padding:0}
+#wrap{flex:1;min-width:0;position:relative;display:flex}
+#wrap #text{width:100%;padding-right:44px}
+#spark{position:absolute;right:4px;bottom:4px;width:36px;height:36px;padding:0;border:0;background:transparent;border-radius:50%;font-size:1.15rem}
+.media{position:relative;width:fit-content;max-width:100%}
+.msg .media img{object-fit:contain;cursor:zoom-in;height:auto;width:auto}
+.dl{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:rgba(0,0,0,.4);color:#fff!important;font-size:.95rem;text-decoration:none!important}
+.media>.dl.over{position:absolute;top:8px;right:6px;z-index:1}
+#view{position:fixed;inset:0;z-index:35;display:grid;place-items:center;background:rgba(0,0,0,.9);padding:12px}
+#view img{max-width:calc(100vw - 24px);max-height:calc(100dvh - 90px);object-fit:contain}
+#view .bar{position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;display:flex;gap:10px}
+#view .bar>*{width:40px;height:40px;padding:0;font-size:1.1rem;border:0;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.18);color:#fff;text-decoration:none}
+#send{height:42px;flex:none}footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}`;
+const gameBtn = footer.querySelector('[title="Play games"]'), playTop = document.querySelector('.pane header [title^="Play a game"]');
+[q('clip'), pen, gameBtn, playTop].forEach(b => b && (b.hidden = true));   // reached through ➕ instead
+
+const tray = el('div'), sty = el('div'); tray.id = 'tray'; sty.id = 'sty'; tray.hidden = sty.hidden = true; footer.before(tray, sty);
+const round = (label, icon) => { const b = el('button', 'tool', icon); b.title = label; b.setAttribute('aria-label', label); return b; };
+const plus = round('Add file, drawing or game', '➕'), spark = round('Neon and pop text', '✨');
+const wrap = el('div'); wrap.id = 'wrap'; text.before(wrap); wrap.append(text, spark);
+spark.className = ''; spark.id = 'spark'; spark.type = 'button';
+footer.prepend(plus);
+[['📎 File', q('clip')], ['✍️ Draw', pen], ['🎮 Games', gameBtn]].forEach(([label, target]) => {
+  if (!target) return;
+  const b = el('button', '', label); b.onclick = () => { tray.hidden = true; target.click(); }; tray.append(b);
+});
+plus.onclick = () => { tray.hidden = !tray.hidden; sty.hidden = true; q('emojis').hidden = true; };
+
+let mode = '', tint = 0;
+const paint = () => {
+  sty.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+  sty.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('on', i === tint));
+  text.style.textShadow = mode ? `0 0 8px ${NEON[tint]}` : '';
+  text.style.borderColor = mode ? NEON[tint] : '';
+  text.placeholder = mode === '💥' ? 'Type your pop message' : mode ? 'Type your neon message' : 'Message';
+  spark.textContent = mode || '✨';
+};
+[['', 'Normal'], ['✨', '✨ Neon'], ['💥', '💥 Pop']].forEach(([m, label]) => {
+  const b = el('button', '', label); b.dataset.m = m; b.onclick = () => { mode = m; paint(); text.focus(); }; sty.append(b);
+});
+NEON.forEach((c, i) => {
+  const b = el('button', 'dot'); b.style.background = c; b.setAttribute('aria-label', 'Neon colour ' + (i + 1));
+  b.onclick = () => { tint = i; mode = mode || '✨'; paint(); }; sty.append(b);
+});
+spark.onclick = () => { sty.hidden = !sty.hidden; tray.hidden = true; paint(); };
+
+// turns the typed text into neon or pop just before your own send code reads it
+const addStyle = () => {
+  const v = text.value.trim();
+  if (!mode || !v || text.disabled || /^(✨|💥)\d?\|/.test(v)) return;
+  if (mode === '💥') clearReply();
+  text.value = ((mode === '💥' ? '💥|' : '✨' + tint + '|') + v).slice(0, 800);
+  mode = ''; sty.hidden = true; paint();
+};
+document.addEventListener('click', e => { if (e.target.id === 'send') { addStyle(); addQuote(); } }, true);
+document.addEventListener('keydown', e => {
+  if (e.target === text && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { addStyle(); addQuote(); }
+}, true);
+
+// microphone when the box is empty, Send when there is text
+const swap = () => setTimeout(() => {
+  const has = !!text.value.trim() && !rec;
+  q('send').hidden = !has; mic.hidden = has;
+  plus.disabled = spark.disabled = text.disabled;
+});
+['click', 'input', 'keyup'].forEach(t => document.addEventListener(t, swap));
+document.addEventListener('click', e => { if (!e.target.closest('#tray,#sty,footer')) tray.hidden = sty.hidden = true; });
+new MutationObserver(swap).observe(q('hStatus'), { childList: true });
+swap();
+
+/* ---------- download button for photos, videos, audio ---------- */
+function addDownloads() {
+  if (!S || !S.sel) return;
+  log.querySelectorAll('.msg img,.msg video,.msg audio').forEach(media => {
+    if (media.parentNode.querySelector('.dl')) return;
+    const f = (S.chats[S.sel] || []).map(m => m.file).find(x => x && fileCache[x.fid] && fileCache[x.fid].url === media.getAttribute('src'));
+    const name = (f && f.name) || media.alt || 'attachment';
+    const a = el('a', 'dl' + (media.tagName === 'AUDIO' ? '' : ' over'), '⬇');
+    a.href = media.getAttribute('src'); a.download = name;
+    a.title = 'Download'; a.setAttribute('aria-label', 'Download ' + name);
+    media.parentNode.classList.add('media');
+    media.parentNode.append(a);
+  });
+}
+new MutationObserver(addDownloads).observe(log, { childList: true });
+addDownloads();
+
+/* ---------- tap a photo to see it big ---------- */
+let viewer = null;
+const closeView = () => { if (viewer) viewer.remove(); viewer = null; };
+log.addEventListener('click', e => {
+  const img = e.target.closest('.msg img');
+  if (!img || log.classList.contains('blur')) return;
+  closeView();
+  viewer = el('div'); viewer.id = 'view';
+  const big = el('img'), bar = el('div', 'bar'), save_ = el('a', '', '⬇'), close = el('button', '', '✕');
+  big.src = img.src; big.alt = img.alt;
+  save_.href = img.src; save_.download = img.alt || 'photo.jpg'; save_.setAttribute('aria-label', 'Download');
+  close.setAttribute('aria-label', 'Close'); close.onclick = closeView;
+  bar.append(save_, close); viewer.append(big, bar);
+  viewer.onclick = v => { if (v.target === viewer) closeView(); };
+  document.body.append(viewer);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeView(); });
 
 // A reply or search belongs to one chat only
 let openKey = null;
