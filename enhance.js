@@ -560,7 +560,6 @@
 
 //------------------333333333333333333--------------
 
-
 /* enhance.js — new look + extras for Hidden Bonding. Load AFTER games.js. No existing logic is changed. */
 (() => {
 const q = id => document.getElementById(id);
@@ -770,13 +769,14 @@ new MutationObserver(() => {
     log.append(box);
   }
   filter();
+  if (sbar.hidden) log.scrollTop = log.scrollHeight;
 }).observe(log, { childList: true });
 
 /* ---------- neon pen + neon text ---------- */
 const NEON = ['#ff3df2', '#22e4ff', '#4dff88', '#ffe93d', '#ff7a2f'];
 const ABC = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => c !== '.').join('');
 const MAX = ABC.length - 1, NS = 'http://www.w3.org/2000/svg';
-const glow = c => `0 0 4px #fff,0 0 10px ${c},0 0 22px ${c},0 0 40px ${c}`;
+const glow = c => `0 0 2px #000,0 0 8px ${c},0 0 20px ${c}`;
 css.textContent += `
 .magic{background:#0d0820;border-radius:14px;padding:12px;margin:2px 0 4px;width:min(260px,62vw)}
 .neon{color:#fff;font:400 2rem/1.25 Pacifico,cursive;text-align:center;overflow-wrap:anywhere}
@@ -787,7 +787,11 @@ css.textContent += `
 #pad canvas{width:min(360px,100%,55dvh);aspect-ratio:1;border:1px solid #6d4aff;border-radius:18px;touch-action:none}
 #pad input{width:min(360px,100%);background:#1b1233;color:#fff}
 #pad div{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#pad .dot{width:34px;height:34px;border-radius:50%;padding:0}#pad .dot.on{outline:3px solid #fff}
-@media (max-width:700px){#smile{display:none}}`;
+@media (max-width:700px){#smile{display:none}}
+.msg.art,.msg.art.me{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink)}
+.magic{background:transparent}
+#pad{background:rgba(8,4,20,.35)}#pad canvas{background:transparent;border:2px dashed #a995ff}
+#pop{background:transparent}#pop .magic{width:min(90vw,70dvh);animation:popin 4.5s ease forwards}`;
 const font = el('link'); font.rel = 'stylesheet'; font.href = 'https://fonts.googleapis.com/css2?family=Pacifico&display=swap'; document.head.append(font);
 
 // Turns a marked message into neon art. age = seconds since it first appeared, null = no animation
@@ -798,19 +802,19 @@ function magic(node, age) {
   const raw = t.textContent, color = NEON[+raw[1]] || NEON[0], data = raw.slice(3);
   const box = el('div', 'magic' + (age !== null && age < 6 ? ' play' : ''));
   if (raw[0] === '✨') {
-    const n = el('div', 'neon', data); n.style.textShadow = glow(color);
+    const n = el('div', 'neon', data); n.style.textShadow = glow(color); n.style.color = color;
     if (age !== null) n.style.animationDelay = -age + 's';
     box.append(n);
   } else {
     const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `-4 -4 ${MAX + 8} ${MAX + 8}`);
-    svg.style.filter = `drop-shadow(0 0 3px ${color}) drop-shadow(0 0 8px ${color})`;
+    svg.style.filter = `drop-shadow(0 0 1px #000) drop-shadow(0 0 7px ${color})`;
     let at = 0;
     data.split('.').forEach(st => {
       let d = '';
       for (let i = 0; i + 1 < st.length; i += 2) d += (i ? 'L' : 'M') + ABC.indexOf(st[i]) + ' ' + ABC.indexOf(st[i + 1]);
       if (!d) return;
       const p = document.createElementNS(NS, 'path'), dur = Math.min(1.5, .15 + st.length / 120);
-      p.setAttribute('d', d + 'l0 0'); p.setAttribute('pathLength', '1'); p.setAttribute('stroke', '#fff');
+      p.setAttribute('d', d + 'l0 0'); p.setAttribute('pathLength', '1'); p.setAttribute('stroke', color);
       p.style.animationDuration = dur + 's'; p.style.animationDelay = at - (age || 0) + 's';
       at += dur; svg.append(p);
     });
@@ -818,6 +822,7 @@ function magic(node, age) {
     if (at > 6 && age !== null && age < at) box.classList.add('play');
   }
   t.replaceWith(box);
+  node.classList.add('art');
 }
 
 function sendMagic(message) {
@@ -833,7 +838,7 @@ function openPad() {
   const x = cv.getContext('2d');
   let color = 0, strokes = [], cur = null;
   const draw = () => {
-    x.clearRect(0, 0, 600, 600); x.lineWidth = 10; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#fff'; x.shadowColor = NEON[color]; x.shadowBlur = 25;
+    x.clearRect(0, 0, 600, 600); x.lineWidth = 10; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = NEON[color]; x.shadowColor = NEON[color]; x.shadowBlur = 25;
     strokes.forEach(st => { x.beginPath(); st.forEach((p, i) => i ? x.lineTo(p[0] * 600 / MAX, p[1] * 600 / MAX) : x.moveTo(p[0] * 600 / MAX, p[1] * 600 / MAX)); x.lineTo(st[st.length - 1][0] * 600 / MAX + .1, st[st.length - 1][1] * 600 / MAX); x.stroke(); });
   };
   const point = e => { const r = cv.getBoundingClientRect(), f = v => Math.max(0, Math.min(MAX, Math.round(v * MAX))); return [f((e.clientX - r.left) / r.width), f((e.clientY - r.top) / r.height)]; };
@@ -848,27 +853,29 @@ function openPad() {
   const btn = (label, fn, cls) => { const b = el('button', cls, label); b.onclick = fn; acts.append(b); };
   btn('Cancel', () => pad.remove());
   btn('Undo', () => { strokes.pop(); draw(); });
+  const pack = () => {   // thin the points until the drawing fits in one message
+    let list = strokes;
+    for (;;) {
+      const out = list.map(st => st.map(p => ABC[p[0]] + ABC[p[1]]).join('')).join('.');
+      if (out.length <= 780) return out;
+      const next = list.map(st => st.filter((_, i) => i % 2 === 0 || i === st.length - 1));
+      list = next.join() === list.join() ? next.slice(0, -1) : next;
+    }
+  };
   btn('Send', () => {
     if (S && S.sel === key) {
       const words = input.value.trim();
       if (words) sendMagic('✨' + color + '|' + words);
       else if (strokes.length) {
-        let list = strokes, out;
-        for (;;) {   // thin the points until the drawing fits in one message
-          out = list.map(st => st.map(p => ABC[p[0]] + ABC[p[1]]).join('')).join('.');
-          if (out.length <= 790) break;
-          const next = list.map(st => st.filter((_, i) => i % 2 === 0 || i === st.length - 1));
-          if (next.join() === list.join()) { list = next.slice(0, -1); } else list = next;
-        }
-        sendMagic('✍' + color + '|' + out);
+        sendMagic('✍' + color + '|' + pack());
       } else return;
     }
     pad.remove();
   }, 'main');
   btn('💥 Pop', () => {
     const words = input.value.trim();
-    if (!words) { input.placeholder = 'Type your pop message here first'; input.focus(); return; }
-    if (S && S.sel === key) sendMagic('💥|' + words);
+    if (!words && !strokes.length) { input.placeholder = 'Draw or type something first'; input.focus(); return; }
+    if (S && S.sel === key) sendMagic('💥|' + (words || '✍' + color + '|' + pack()));
     pad.remove();
   }, 'main');
   pad.append(cv, input, dots, acts); document.body.append(pad);
@@ -892,10 +899,13 @@ function showPop(words, from) {
   popping = true;
   const [w, f] = popQueue.shift(), layer = el('div');
   layer.id = 'pop'; layer.setAttribute('role', 'status');
-  layer.append(el('b', '', w), el('span', '', f ? 'from ' + f : ''));
+  if (/^✍\d\|/.test(w)) { const art = el('div'); art.append(w); magic(art, 0); layer.append(art.firstChild); }
+  else layer.append(el('b', '', w));
+  const by = el('span', '', f ? 'from ' + f : ''); by.style.textShadow = '0 0 6px #000';
+  layer.append(by);
   document.body.append(layer);
   burst('✨');
-  setTimeout(() => { layer.remove(); popping = false; showPop(); }, 3500);
+  setTimeout(() => { layer.remove(); popping = false; showPop(); }, /^✍/.test(w) ? 4500 : 3500);
 }
 
 // A reply or search belongs to one chat only
