@@ -663,7 +663,7 @@ async function poll(kick) {
       $('copy').hidden = false;
       $('joinErr').textContent = 'You were logged off because this name logged in on another device.';
     }
-    else if (r.gone) { await call('join', me.code, me.id, me.name, DEVICE); }
+    else if (r.gone) { await call('join', me.code, me.id, me.name, DEVICE, '', !!me.mail); }
     else {
       let chatChanged = false, dirty = false;
       users = r.users; groups = r.groups;
