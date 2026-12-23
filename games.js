@@ -627,12 +627,13 @@ function wire(c){
   c.on('close',()=>{if(dc===c)dc=null});
   c.on('error',()=>{if(dc===c)dc=null})}
 async function fast(){
+  three().catch(()=>{});
   try{await pj();
     if(!peer||peer.destroyed){peer=new Peer('hb-'+S.id);peer.on('connection',wire);peer.on('error',()=>{});peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}})}
   }catch(e){}}
 async function link(){
   await fast();if(!peer)return;let n=0;
-  const go=()=>{if((dc&&dc.open)||!P||P.mode!='pvp')return;wire(peer.connect('hb-'+P.to,{reliable:true}));if(++n<4)setTimeout(go,4000)};
+  const go=()=>{if((dc&&dc.open)||!P||P.mode!='pvp')return;wire(peer.connect('hb-'+P.to,{reliable:true}));if(++n<8)setTimeout(go,1500)};
   if(peer.open)go();else peer.once('open',go)}
 /* ---------- renderer ---------- */
 function size(){if(!R)return;const s=g$('gst'),w=s.clientWidth||1,h=s.clientHeight||1;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();cur&&cur.fit&&cur.fit()}
@@ -1154,3 +1155,77 @@ GAMES.c4=()=>{
   reset();return api};
 })();
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+//-------new five game
+
+
+/* ---------- 5 turn games (direct or server). Paste into games.js just above the last })(); ---------- */
+const boardGame=(id,n,make)=>()=>{
+  scene.background=new THREE.Color(0x0b1e2b);
+  const cv=document.createElement('canvas');cv.width=cv.height=880;const x=cv.getContext('2d'),tex=new THREE.CanvasTexture(cv),c=880/n;
+  const board=new THREE.Mesh(new THREE.PlaneGeometry(10,10),new THREE.MeshBasicMaterial({map:tex}));board.rotation.x=-Math.PI/2;scene.add(board);
+  const me=P.host?0:1;let g,turn,busy=1,over=0,round=-1,inbox=[],pickC=0;
+  function draw(){x.textAlign='center';x.textBaseline='middle';x.font='700 '+c*.56+'px Figtree,Arial';
+    for(let i=0;i<n*n;i++){const X=i%n*c,Y=(i/n|0)*c,[t,bg,fg]=g.face(i);x.fillStyle=bg||'#173447';x.fillRect(X+2,Y+2,c-4,c-4);if(t){x.fillStyle=fg||'#fff';x.fillText(t,X+c/2,Y+c/2+3)}}
+    tex.needsUpdate=true}
+  function status(){const a=g.s[me],b=g.s[1-me];
+    say((over?(a>b?'🎉 You win!':a<b?P.name+' wins':'Draw game'):turn==me?'Your turn':P.name+'’s turn')+(g.quiet?'':'\nYou '+a+'  ·  '+P.name+' '+b)+(g.tip?'\n'+g.tip:''));
+    btns(over?[['🔁 Play again',()=>me?tx({g:id,t:'ask'}):fresh()]]:(g.choices||[]).map((l,k)=>[(k==pickC?'✅ ':'')+l,()=>{pickC=k;status()}]))}
+  function start(seed){let a=seed;const rnd=m=>(a=a*16807%2147483647)%m;round++;g=make(rnd,n);turn=round%2;busy=0;over=0;draw();status()}
+  function fresh(){const seed=1+Math.floor(Math.random()*2e9);tx({g:id,t:'new',seed});start(seed);pump()}
+  async function apply(i,k){const keep=g.tap(i,turn,k);if(keep==null)return false;draw();
+    if(g.after){busy=1;await wait(900);if(cur!==api)return true;g.after();g.after=null;busy=0}
+    if(g.done()){over=1;const d=g.s[me]-g.s[1-me];pop(d>0?'VICTORY':d<0?'DEFEAT':'DRAW',d>0?'#e9a93a':'#ff6b6b')}
+    else if(!keep)turn=1-turn;
+    draw();status();pump();return true}
+  function pump(){const o=inbox[0];if(!o)return;
+    if(o.t=='new'){inbox.shift();start(o.seed);return pump()}
+    if(busy||over||turn==me)return;inbox.shift();apply(o.i,o.k)}
+  const api={
+    fit(){look([0,0,0],[0,1,.25],11,13)},
+    click(e){if(busy||over||turn!=me)return;const h=pick(e,[board]);if(!h)return;
+      const i=Math.min(n-1,(1-h.uv.y)*n|0)*n+Math.min(n-1,h.uv.x*n|0),k=pickC;if(g.tap(i,turn,k,true)==null)return;tx({g:id,t:'m',i,k});apply(i,k)},
+    recv(o){if(o.t=='ask'){if(!me&&over)fresh();return}inbox.push(o);pump()}};
+  say('Setting up…');if(!me)setTimeout(()=>{if(cur===api)fresh()});
+  return api};
+
+const COL=['#e9a93a','#2fb3a0'];
+const shuffle=(a,rnd)=>{for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+const line=(b,n,i,dx,dy,k)=>{const x=i%n+dx*k,y=(i/n|0)+dy*k;return x>=0&&x<n&&y>=0&&y<n?b[x+y*n]:undefined};
+const DIRS=[[1,0],[0,1],[1,1],[1,-1]];
+/* tap(i,player,choice,testOnly) returns null if illegal, true to play again, false to pass the turn */
+GAMES.gom=boardGame('gom',11,(rnd,n)=>{const b=Array(n*n).fill(0),s=[0,0];let won=0;return{s,quiet:1,tip:'Make 5 in a row',
+  face:i=>[b[i]?'●':'','',COL[b[i]-1]],done:()=>won||b.every(v=>v),
+  tap(i,p,k,test){if(b[i])return null;if(test)return 0;b[i]=p+1;
+    for(const[dx,dy]of DIRS){let c=1;for(const d of[1,-1])for(let j=1;line(b,n,i,dx*d,dy*d,j)==p+1;j++)c++;if(c>=5){won=1;s[p]=1}}return false}}});
+GAMES.mem=boardGame('mem',6,rnd=>{const E=[...'🍎🍌🍇🍉🍓🍒🥝🍍🥕🌽🍕🍩🍪🎈🎲🚀⚽🎸'],d=shuffle(E.concat(E),rnd),s=[0,0],got={};let open=[];const g={s,tip:'Find the pairs',
+  face:i=>got[i]!=null?[d[i],COL[got[i]]]:open.includes(i)?[d[i],'#35586e']:['❓'],done:()=>s[0]+s[1]==18,
+  tap(i,p,k,test){if(got[i]!=null||open.includes(i))return null;if(test)return 0;open.push(i);if(open.length<2)return true;
+    const[a,b]=open;if(d[a]==d[b]){got[a]=got[b]=p;s[p]++;open=[];return true}g.after=()=>open=[];return false}};return g});
+GAMES.min=boardGame('min',8,(rnd,n)=>{const m=shuffle([...Array(64).keys()],rnd).slice(0,15),s=[0,0],seen={};
+  const near=i=>m.filter(j=>Math.abs(j%n-i%n)<2&&Math.abs((j/n|0)-(i/n|0))<2).length;return{s,tip:'Find mines. First to 8 wins',
+  face:i=>seen[i]==null?['']:m.includes(i)?['💣',COL[seen[i]]]:[String(near(i)),'#0f2230'],done:()=>s[0]>7||s[1]>7,
+  tap(i,p,k,test){if(seen[i]!=null)return null;if(test)return 0;seen[i]=p;if(m.includes(i)){s[p]++;return true}return false}}});
+GAMES.dot=boardGame('dot',11,(rnd,n)=>{const b={},s=[0,0];return{s,tip:'Close boxes to score',
+  face:i=>{const x=i%n,y=i/n|0;if(x%2==0&&y%2==0)return['●','#0b1e2b'];const box=x%2&&y%2;return[box&&b[i]!=null?'★':'',b[i]!=null?COL[b[i]]:box?'#0b1e2b':'#28495e']},done:()=>s[0]+s[1]==25,
+  tap(i,p,k,test){if((i%n+(i/n|0))%2==0||b[i]!=null)return null;if(test)return 0;b[i]=p;let made=false;
+    for(const j of[i-1,i+1,i-n,i+n]){const x=j%n,y=j/n|0;if(j>0&&j<n*n&&x%2&&y%2&&b[j]==null&&[j-1,j+1,j-n,j+n].every(e=>b[e]!=null)){b[j]=p;s[p]++;made=true}}return made}}});
+GAMES.sos=boardGame('sos',6,(rnd,n)=>{const b=Array(n*n).fill(''),own=[],s=[0,0];return{s,choices:['S','O'],tip:'Spell SOS to score',
+  face:i=>[b[i],own[i]!=null?COL[own[i]]:''],done:()=>b.every(v=>v),
+  tap(i,p,k,test){if(b[i])return null;if(test)return 0;b[i]='SO'[k];let made=false;
+    for(const[dx,dy]of DIRS)for(let o=0;o<3;o++){const at=j=>line(b,n,i,dx,dy,j-o);if(at(0)=='S'&&at(1)=='O'&&at(2)=='S'){s[p]++;made=true;for(let j=0;j<3;j++)own[i+(j-o)*(dx+dy*n)]=p}}return made}}});
+
+LIST.push(['gom','🎯','Five in a Row','Think ahead, block and attack'],['mem','🧠','Memory Match','Remember every card'],['min','💣','Mine Hunt','Find more mines than them'],['dot','🔲','Dots and Boxes','Set traps, grab boxes'],['sos','🔤','SOS','Spell it, score it']);
